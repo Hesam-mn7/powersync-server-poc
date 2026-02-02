@@ -1,0 +1,38 @@
+# ================================
+# PowerSync minimal WORKING config
+# ================================
+
+replication:
+  connections:
+    - type: postgresql
+      uri: postgresql://postgres:postgres@postgres:5432/postgres
+      sslmode: disable
+      publication: powersync
+
+storage:
+  type: mongodb
+  uri: mongodb://mongo:27017/powersync_demo
+
+port: 8080
+
+client_auth:
+  jwks:
+    keys:
+      - kty: oct
+        alg: HS256
+        kid: powersync-dev
+        # base64url("super-secret-change-me")
+        k: c3VwZXItc2VjcmV0LWNoYW5nZS1tZQ
+  audience:
+    - powersync-dev
+
+sync_rules:
+  content: |
+    bucket_definitions:
+      global:
+        data:
+          - SELECT * FROM customers;
+          - SELECT * FROM products;
+
+logging:
+  level: debug

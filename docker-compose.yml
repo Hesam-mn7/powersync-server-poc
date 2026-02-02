@@ -1,0 +1,107 @@
+services:
+  powersync:
+    restart: unless-stopped
+    depends_on:
+      mongo-rs-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
+      backend:
+        condition: service_started
+    image: journeyapps/powersync-service:latest
+    command: ["start", "-r", "unified"]
+    volumes:
+      - ./config/config.yaml:/config/config.yaml:ro
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/config.yaml
+    ports:
+      - "8080:8080"
+
+  postgres:
+    image: postgres:16
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: postgres
+      PGPORT: 5432
+    command: ["postgres", "-c", "wal_level=logical"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  db-migrate:
+    image: postgres:16
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: postgres
+    volumes:
+      - ./sql:/sql:ro
+    command:
+      [
+        "bash",
+        "-lc",
+        "set -euo pipefail;
+         echo 'Running migrations...';
+         ls -lah /sql;
+         for f in /sql/*.sql; do
+           echo \"Applying $$f\";
+           psql -h postgres -U postgres -d postgres -v ON_ERROR_STOP=1 -f \"$$f\";
+         done;
+         echo 'Migrations done.';"
+      ]
+
+
+
+
+  mongo:
+    image: mongo:7.0
+    command: --replSet rs0 --bind_ip_all --quiet
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_storage:/data/db
+
+  mongo-rs-init:
+    image: mongo:7.0
+    depends_on:
+      - mongo
+    restart: "no"
+    entrypoint:
+      - bash
+      - -c
+      - >
+        mongosh --host mongo:27017 --eval
+        'try{rs.status().ok && quit(0)} catch {} rs.initiate({_id: "rs0", version: 1, members: [{ _id: 0, host : "mongo:27017" }]})'
+
+  backend:
+    image: node:20-alpine
+    working_dir: /app
+    volumes:
+      - ./backend:/app
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/postgres
+      POWERSYNC_AUD: powersync-dev
+      POWERSYNC_HS256_SECRET: super-secret-change-me
+    command: sh -c "npm i && npm run dev"
+    ports:
+      - "6060:6060"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+
+volumes:
+  mongo_storage:
+  pg_data:
